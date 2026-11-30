@@ -129,6 +129,7 @@ define(['N/query','N/runtime','N/log','N/render','N/url'], (query,runtime,log,pd
         <section class="report" id="results"><div class="report-toolbar"><div><h2>Tax breakdown</h2><p id="record-count">${payload.error?'Report unavailable. Resolve the error and try again.':''}</p></div><div class="actions"><button type="button" id="expand-all"${disabled}>Expand all</button><button type="button" id="collapse-all"${disabled}>Collapse all</button></div></div>
         <div class="filter-status"><span id="active-filters">All loaded records</span><button type="button" id="reset"${disabled}>Clear filters</button></div>
         <div class="table-scroll"><table><colgroup><col class="state-col"><col class="authority-col"><col class="rate-col"><col><col><col><col><col><col><col><col class="document-col"></colgroup><thead><tr><th>${filterButton('state','State')}</th><th>${filterButton('authority','Tax Authority')}</th><th>${filterButton('rate','Tax Rate')}</th><th class="number">Total Sales<small>USD</small></th><th class="number">Non-taxable Sales<small>USD</small></th><th class="number">Taxable Sales<small>USD</small></th><th class="number">Non Taxable Adj.<small>USD</small></th><th class="number">Taxable Adj.<small>USD</small></th><th class="number">Total Adjustment<small>USD</small></th><th class="number">Tax Collected<small>USD</small></th><th>${filterButton('document','Transaction tranid')}</th></tr></thead><tbody id="report-body">${disabled?'<tr><td colspan="11" class="empty">No partial results are displayed.<small>Resolve the error above, then reload.</small></td></tr>':''}</tbody><tfoot><tr id="total-row"></tr></tfoot></table></div></section>
+        <p class="muted">County amounts represent county tax components only; city amounts are shown separately beneath each county. State-level tax remains separate. Headings with dashes have no county tax rows.</p>
         <aside id="filter-popup" class="filter-popup" role="dialog" aria-label="Column filter" hidden></aside>
         <script>${taxReportCore.toString()}\n${startTaxReport.toString()}\nconst reportPayload=${json(payload)};
         if(!reportPayload.error){startTaxReport(reportPayload);}else{document.querySelectorAll('[data-filter]').forEach(b=>b.disabled=true);}
@@ -161,16 +162,14 @@ define(['N/query','N/runtime','N/log','N/render','N/url'], (query,runtime,log,pd
         return out;
     }
     function pdfXml(rows,payload,subsidiaries,filters) {
-        const core=taxReportCore(),root=core.tree(rows);
+        const core=taxReportCore(),root=core.displayTree(rows);
         const x=v=>esc(String(v==null?'':v).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,''));
         const money=v=>Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
         const blank=v=>v==null||v===''?'(Blank)':String(v);
         const compare=(a,b)=>String(a).localeCompare(String(b),'en',{numeric:true,sensitivity:'base'})||String(a).localeCompare(String(b));
-        const sorted=n=>Array.from(n.children.values()).sort((a,b)=>a.kind==='rate'?
-            (a.label===null?-Infinity:Number(a.label))-(b.label===null?-Infinity:Number(b.label)):
-            compare(a.label,b.label)||compare(JSON.stringify(a.path),JSON.stringify(b.path)));
-        const cells=n=>[n.sales,n.nonTaxable,n.taxable,n.nonTaxableAdj,n.taxableAdj,n.nonTaxableAdj+n.taxableAdj,n.tax].map(v=>'<td align="right">'+x(money(v))+'</td>').join('');
-        const headers=['State / Authority / Rate / Transaction','Total Sales','Non-taxable Sales','Taxable Sales','Non Taxable Adj.','Taxable Adj.','Total Adjustment','Tax Collected'];
+        const sorted=core.sortedChildren;
+        const cells=n=>n.groupOnly?Array(7).fill('<td align="right">—</td>').join(''):[n.sales,n.nonTaxable,n.taxable,n.nonTaxableAdj,n.taxableAdj,n.nonTaxableAdj+n.taxableAdj,n.tax].map(v=>'<td align="right">'+x(money(v))+'</td>').join('');
+        const headers=['State / County / City / Rate / Transaction','Total Sales','Non-taxable Sales','Taxable Sales','Non Taxable Adj.','Taxable Adj.','Total Adjustment','Tax Collected'];
         const head='<thead><tr>'+headers.map((h,i)=>'<th width="'+(i===0?'30%':'10%')+'" align="'+(i===0?'left':'right')+'">'+x(h)+'</th>').join('')+'</tr></thead>';
         const subsidiary=payload.subsidiary?(subsidiaries.find(s=>String(s.id)===payload.subsidiary)||{}).name:'All accessible subsidiaries';
         const descriptions=[];
@@ -182,22 +181,21 @@ define(['N/query','N/runtime','N/log','N/render','N/url'], (query,runtime,log,pd
         function row(n,label,kind){return '<tr class="'+kind+'"><td>'+label+'</td>'+cells(n)+'</tr>';}
         sorted(root).forEach(state=>{
             body+='<table width="100%">'+head+'<tbody>'+row(state,'State: '+x(blank(state.label)),'state');
-            sorted(state).forEach(authority=>{
-                body+=row(authority,'&#160;&#160;Authority: '+x(blank(authority.label)),'authority');
-                sorted(authority).forEach(rate=>{
-                    const label=rate.label===null?'(No rate)':Number(rate.label).toFixed(2)+'%';
-                    body+=row(rate,'&#160;&#160;&#160;&#160;Rate: '+x(label),'rate');
-                    sorted(rate).forEach(t=>{
-                        const context=blank(state.label)+' / '+blank(authority.label)+' / '+label;
-                        body+=row(t,'&#160;&#160;&#160;&#160;&#160;&#160;'+x(t.label)+'<br/><span class="muted">'+x(Array.from(t.dates).sort().join(', '))+'<br/>'+x(context)+'</span>','transaction');
-                    });
+            function visit(parent,depth,context) {
+                sorted(parent).forEach(n=>{
+                    const rateText=v=>v===null?'(No rate)':Number(v).toFixed(2)+'%';
+                    const label=n.kind==='rate'?rateText(n.label):n.kind==='cityRate'?blank(n.label)+' — '+rateText(n.rate):blank(n.label);
+                    const text='&#160;'.repeat(depth*2)+x(label)+(n.kind==='transaction'?'<br/><span class="muted">'+x(Array.from(n.dates).sort().join(', '))+'<br/>'+x(context.join(' / '))+'</span>':'');
+                    body+=row(n,text,n.kind==='cityRate'?'rate':n.kind);
+                    visit(n,depth+1,context.concat([label]));
                 });
-            });
+            }
+            visit(state,1,[blank(state.label)]);
             body+='</tbody></table><p></p>';
         });
         if(!rows.length)body+='<p>No matching records.</p>';
         body+='<table width="100%">'+head+'<tbody>'+row(root,'Filtered total','state')+'</tbody></table>'+
-            '<p class="muted">Sales and adjustment bases are counted once per line within each parent. Parent bases may differ from the sum of their children. Tax components are added. All filtered transactions are included, regardless of screen expansion.</p>';
+            '<p class="muted">County amounts represent county tax components only; city amounts are shown separately beneath each county. State-level tax remains separate. Headings with dashes have no county tax rows. Sales and adjustment bases are counted once per line within each parent. Parent bases may differ from the sum of their children. Tax components are added. All filtered transactions are included, regardless of screen expansion.</p>';
         return '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE pdf PUBLIC "-//big.faceless.org//report" "report-1.1.dtd">'+
             '<pdf><head><macrolist><macro id="reportFooter"><p align="right" font-size="8">Sales Tax Liability | Page <pagenumber/> of <totalpages/></p></macro></macrolist><style>'+ 
             'body{font-family:Helvetica;font-size:8pt;color:#203344;}h1{font-size:19pt;}p{font-size:9pt;}table{table-layout:fixed;}th{background-color:#e7efed;font-size:8pt;padding:7px 4px;}td{padding:6px 4px;border-bottom:0.5px solid #e2e8eb;}tr{page-break-inside:avoid;}.state{background-color:#dcebe7;font-weight:bold;}.authority{background-color:#edf3f4;font-weight:bold;}.rate{background-color:#f6f8f9;font-weight:bold;}.muted{font-size:7pt;color:#6c7e87;}'+
@@ -295,6 +293,68 @@ define(['N/query','N/runtime','N/log','N/render','N/url'], (query,runtime,log,pd
         });
         return root;
     }
+
+    // Display-only mapping for all 26 cities observed in the report, verified 2026-11-30.
+    // Source: California Department of Tax and Fee Administration, City / County columns:
+    // https://cdtfa.ca.gov/taxes-and-fees/archivesrates10-01-2024-12-31-2024.pdf
+    // Geographic mapping only: NEVER use the publication's tax rates in this report.
+    // New/unmapped cities remain visible under an explicitly unmapped heading.
+    function displayTree(rows) {
+        const root=tree(rows); // Preserve the original aggregation, row order and deduplication.
+        const caCityCounty={
+            'anderson':'Shasta','arcata':'Humboldt','benicia':'Solano','chico':'Butte',
+            'concord':'Contra Costa','elk grove':'Sacramento','escondido':'San Diego',
+            'eureka':'Humboldt','ferndale':'Humboldt','fortuna':'Humboldt','loomis':'Placer',
+            'lynwood':'Los Angeles','merced':'Merced','mount shasta':'Siskiyou',
+            'oakland':'Alameda','rancho cordova':'Sacramento','red bluff':'Tehama',
+            'roseville':'Placer','sacramento':'Sacramento','san jose':'Santa Clara',
+            'san leandro':'Alameda','vacaville':'Solano','walnut creek':'Contra Costa',
+            'west sacramento':'Yolo','woodland':'Yolo','yreka':'Siskiyou'
+        };
+        const normalize=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,' ');
+        const cityAuthorities=new Set(rows.filter(r=>normalize(r.level)==='city'||/^(city|town) of /i.test(r.authority))
+            .map(r=>JSON.stringify([r.state,r.authority])));
+        root.children.forEach(state=>{
+            const counties=new Map();
+            state.children.forEach(authority=>{
+                const match=String(authority.label).match(/^County of (.+?)(?:,\s*California)?$/i);
+                if(match)counties.set(normalize(match[1]),authority);
+            });
+            Array.from(state.children.entries()).forEach(([key,authority])=>{
+                if(!cityAuthorities.has(JSON.stringify([state.label,authority.label])))return;
+                const city=normalize(String(authority.label).replace(/^(city|town) of\s+/i,'').replace(/,\s*(California|CA)\s*$/i,''));
+                const countyName=['ca','california'].includes(normalize(state.label))?caCityCounty[city]:null;
+                const countyKey=countyName?normalize(countyName):'__unmapped__';
+                let county=counties.get(countyKey);
+                if(!county){
+                    const label=countyName?'County of '+countyName+', California':'(County not mapped)';
+                    county=node('authority',label,[]);county.groupOnly=true;
+                    counties.set(countyKey,county);
+                    state.children.set(JSON.stringify(['county-group',countyKey]),county);
+                }
+                state.children.delete(key);
+                // Move the already-computed city rate nodes; do not re-add any amounts.
+                authority.children.forEach(rate=>{
+                    rate.kind='cityRate';rate.rate=rate.label;rate.label=authority.label;
+                    county.children.set(JSON.stringify(['city',authority.label,rate.rate]),rate);
+                });
+            });
+        });
+        // Paths reflect the new presentation hierarchy and remain unique for expand/collapse.
+        function repath(parent){parent.children.forEach((child,key)=>{child.path=parent.path.concat([key]);repath(child);});}
+        repath(root);
+        return root;
+    }
+    function sortedChildren(parent) {
+        const rank=n=>n.label===''?0:n.kind==='rate'?1:n.kind==='cityRate'?2:3;
+        const rate=n=>n.kind==='cityRate'?n.rate:n.label;
+        return Array.from(parent.children.values()).sort((a,b)=>{
+            const order=rank(a)-rank(b);if(order)return order;
+            if(a.kind==='rate'&&b.kind==='rate')return (rate(a)===null?-Infinity:Number(rate(a)))-(rate(b)===null?-Infinity:Number(rate(b)))||0;
+            return String(a.label).localeCompare(String(b.label))||
+                (a.kind==='cityRate'&&b.kind==='cityRate'?((a.rate===null?-Infinity:a.rate)-(b.rate===null?-Infinity:b.rate)||0):0);
+        });
+    }
     function choices(rows,field) {
         return Array.from(new Set(rows.filter(r => field!=='city'||r.level.toLowerCase()==='city')
             .map(r=>field==='city'?r.authority:r[field]))).sort((a,b)=>String(a).localeCompare(String(b)));
@@ -329,7 +389,7 @@ define(['N/query','N/runtime','N/log','N/render','N/url'], (query,runtime,log,pd
         const columns=['State','Tax Authority','Tax Rate (%)','Total Sales (USD)','Non Taxable Sales (USD)','Taxable Sales (USD)','Non Taxable Adj. (USD)','Taxable Adj. (USD)','Total Adjustment (USD)','Tax Collected (USD)','Transaction tranid','Transaction Date','Line Unique Key','Jurisdiction Level','Subsidiary ID'];
         return '\uFEFF'+[columns,...sortExportRows(rows).map(r=>[r.state,r.authority,r.rate==null?'':Number(r.rate).toFixed(2),r.sales,r.nonTaxable,r.taxable,r.nonTaxableAdj,r.taxableAdj,r.nonTaxableAdj+r.taxableAdj,r.tax,r.document,r.date,r.key,r.level,r.subsidiary])].map(row=>row.map(csvCell).join(',')).join('\r\n');
     }
-    return {amount,validate,tree,choices,filter,csv};
+    return {amount,validate,tree,displayTree,sortedChildren,choices,filter,csv};
 }
 function startTaxReport(payload) {
     'use strict';
@@ -342,7 +402,7 @@ function startTaxReport(payload) {
     const expanded=new Set(); let filtered=[],root,activeButton=null;
     const body=document.getElementById('report-body'), popup=document.getElementById('filter-popup');
     const pathId=n=>JSON.stringify(n.path);
-    const moneyCells=n=>
+    const moneyCells=n=>n.groupOnly?Array(7).fill('<td class="number">—</td>').join(''):
         '<td class="number">'+money(n.sales)+'</td>'+
         '<td class="number">'+money(n.nonTaxable)+'</td>'+
         '<td class="number">'+money(n.taxable)+'</td>'+
@@ -351,27 +411,31 @@ function startTaxReport(payload) {
         '<td class="number">'+money(n.nonTaxableAdj+n.taxableAdj)+'</td>'+
         '<td class="number tax-value">'+money(n.tax)+'</td>';
     function render() {
-        filtered=core.filter(rows,filters);root=core.tree(filtered);
+        filtered=core.filter(rows,filters);root=core.displayTree(filtered);
         const out=[];
         function visit(parent,ctx) {
-            const sorted=Array.from(parent.children.values()).sort((a,b)=>a.kind==='rate'?(a.label===null?-Infinity:Number(a.label))-(b.label===null?-Infinity:Number(b.label)):String(a.label).localeCompare(String(b.label)));
+            const sorted=core.sortedChildren(parent);
             sorted.forEach(n=>{
-                const key=pathId(n),open=expanded.has(key),level=['state','authority','rate','transaction'].indexOf(n.kind);
-                const label=n.kind==='rate'&&n.label!==null?Number(n.label).toFixed(2)+'%':display(n.label);
+                const key=pathId(n),open=expanded.has(key),level=n.kind==='cityRate'?2:['state','authority','rate','transaction'].indexOf(n.kind);
+                const rateText=v=>v===null?'(No rate)':Number(v).toFixed(2)+'%';
+                const label=n.kind==='rate'?rateText(n.label):display(n.label);
                 const toggle='<button type="button" class="toggle" data-path="'+esc(key)+'" aria-expanded="'+open+'" aria-label="'+(open?'Collapse ':'Expand ')+esc(label)+'">'+(open?'−':'+')+'</button>';
                 const cells=['','',''];
                 if(level<3) {
-                    cells[level]='<div class="branch">'+toggle+'<span>'+esc(label)+'</span></div>';
+                    if(n.kind==='cityRate'){
+                        cells[1]='<div class="branch" style="padding-left:24px">'+toggle+'<span>'+esc(label)+'</span></div>';
+                        cells[2]=esc(rateText(n.rate));
+                    }else cells[level]='<div class="branch">'+toggle+'<span>'+esc(label)+'</span></div>';
                 } else {
                     // Fully drilled-down transaction rows still show the state/authority/rate they belong to.
                     cells[0]='<span class="ancestor">'+esc(ctx.state)+'</span>';
                     cells[1]='<span class="ancestor">'+esc(ctx.authority)+'</span>';
                     cells[2]='<span class="ancestor">'+esc(ctx.rate)+'</span>';
                 }
-                out.push('<tr class="level-'+level+'">'+cells.map(c=>'<td>'+c+'</td>').join('')+moneyCells(n)+'<td>'+(level===3?(n.transactionUrls.size?Array.from(n.transactionUrls).map(href=>'<a class="document" style="color:#176a62;text-decoration:underline" href="'+esc(href)+'" target="_blank" rel="noopener noreferrer" title="Open transaction in a new tab">'+esc(n.label)+'</a>').join('<br/>'):'<span class="document">'+esc(n.label)+'</span>')+'<small>'+esc(Array.from(n.dates).join(', '))+'</small>':'<span class="count">'+n.seen.size+' Transaction'+(n.seen.size===1?'':'s')+'</span>')+'</td></tr>');
+                out.push('<tr class="level-'+level+'">'+cells.map(c=>'<td>'+c+'</td>').join('')+moneyCells(n)+'<td>'+(level===3?(n.transactionUrls.size?Array.from(n.transactionUrls).map(href=>'<a class="document" style="color:#176a62;text-decoration:underline" href="'+esc(href)+'" target="_blank" rel="noopener noreferrer" title="Open transaction in a new tab">'+esc(n.label)+'</a>').join('<br/>'):'<span class="document">'+esc(n.label)+'</span>')+'<small>'+esc(Array.from(n.dates).join(', '))+'</small>':'<span class="count">'+(n.groupOnly?'City grouping':n.seen.size+' Transaction'+(n.seen.size===1?'':'s'))+'</span>')+'</td></tr>');
                 if(level<3&&open) {
                     const nextCtx=Object.assign({},ctx);
-                    if(n.kind==='state')nextCtx.state=label;else if(n.kind==='authority')nextCtx.authority=label;else if(n.kind==='rate')nextCtx.rate=label;
+                    if(n.kind==='state')nextCtx.state=label;else if(n.kind==='authority')nextCtx.authority=label;else if(n.kind==='rate')nextCtx.rate=label;else if(n.kind==='cityRate'){nextCtx.authority=ctx.authority+' / '+label;nextCtx.rate=rateText(n.rate);}
                     visit(n,nextCtx);
                 }
             });
