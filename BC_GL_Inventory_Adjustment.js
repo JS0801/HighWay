@@ -25,32 +25,9 @@ function customizeGlImpact(transactionRecord, standardLines, customLines, book) 
       return;
     }
 
-    var headerIsDebit = false;
-    var headerIsCredit = false;
-    var standardCount = standardLines.getCount();
-    for (var i = 0; i < standardCount; i++) {
-      stage = 'Read standard GL line ' + i;
-      var stdLine = standardLines.getLine(i);
-      if (stdLine.getAccountId() == headerAccountId) {
-        var debit = parseFloat(stdLine.getDebitAmount() || 0);
-        var credit = parseFloat(stdLine.getCreditAmount() || 0);
-        if (debit > 0) headerIsDebit = true;
-        if (credit > 0) headerIsCredit = true;
-        logDetails('DEBUG', 'Matching standard line', 'index=' + i +
-          ' | debit=' + debit + ' | credit=' + credit);
-      }
-    }
-    if (!headerIsDebit && !headerIsCredit) {
-      logDetails('DEBUG', 'Stopped', 'No debit or credit found for header account ' +
-        headerAccountId + ' across ' + standardCount + ' standard lines');
-      return;
-    }
-
     stage = 'Read inventory line count';
     var lineCount = transactionRecord.getLineItemCount('inventory') || 0;
-    logDetails('DEBUG', 'Posting direction', 'header has debit=' + headerIsDebit +
-      ' | header has credit=' + headerIsCredit +
-      ' | chosen header side=' + (headerIsDebit ? 'debit' : 'credit') +
+    logDetails('DEBUG', 'Posting direction', 'Direction determined per inventory line quantity' +
       ' | inventory lines=' + lineCount);
 
     for (var l = 1; l <= lineCount; l++) {
@@ -62,6 +39,16 @@ function customizeGlImpact(transactionRecord, standardLines, customLines, book) 
         logDetails('DEBUG', 'Skipped', 'Non-taxable flag is T');
         continue;
       }
+
+      stage = 'Read adjustment quantity';
+      var quantityRaw = transactionRecord.getLineItemValue('inventory', 'adjustqtyby', l);
+      var quantity = parseFloat(quantityRaw || 0);
+      if (!isFinite(quantity) || quantity === 0) {
+        skipped++;
+        logDetails('DEBUG', 'Skipped', 'Zero, blank or invalid quantity | adjustqtyby=' + quantityRaw);
+        continue;
+      }
+      var headerIsDebit = quantity < 0;
 
       stage = 'Read tax amount';
       var taxAmountRaw = transactionRecord.getLineItemValue('inventory', 'custcol4', l);
