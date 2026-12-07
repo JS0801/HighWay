@@ -85,7 +85,7 @@ define(['N/ui/serverWidget', 'N/search', 'N/log', 'N/record', 'N/query', 'N/runt
                         line: i
                     });
 
-                    if (!tgOnLine && locationId) {
+                    if (!tgOnLine && locationId && taxable !== true && taxable !== 'T') {
                         var tgId = getTaxGroupFromLocation(locationId);
                         log.debug('tgId', tgId)
                         if (tgId) {
@@ -111,6 +111,31 @@ define(['N/ui/serverWidget', 'N/search', 'N/log', 'N/record', 'N/query', 'N/runt
                         fieldId: f.unitCost,
                         line: i
                     })) || 0;
+
+                    // Recompute existing non-taxable lines without depending on tax-rate lookups.
+                    if (taxable === true || taxable === 'T') {
+                        var nonTaxBase = qty * unitCost;
+                        var nonTaxAmount = jobIssue ? Math.abs(nonTaxBase) : nonTaxBase;
+                        var savedBreakdown = [];
+                        try {
+                            savedBreakdown = JSON.parse(valueAt(rec, f.taxBreakdown, i) || '[]');
+                            if (!Array.isArray(savedBreakdown)) savedBreakdown = [];
+                        } catch (invalidBreakdown) {
+                            savedBreakdown = [];
+                        }
+                        savedBreakdown = savedBreakdown.filter(function (entry) {
+                            return entry && typeof entry === 'object';
+                        }).map(function (entry) {
+                            return Object.assign({}, entry, { amount: 0 });
+                        });
+                        rec.setSublistValue({ sublistId: sublistId, fieldId: f.taxAmount, line: i, value: 0 });
+                        rec.setSublistValue({ sublistId: sublistId, fieldId: f.amount, line: i, value: nonTaxAmount });
+                        rec.setSublistValue({ sublistId: sublistId, fieldId: f.taxBreakdown,
+                            line: i, value: JSON.stringify(savedBreakdown) });
+                        subtotal += nonTaxBase;
+                        totalAmount += nonTaxAmount;
+                        continue;
+                    }
 
                     var totalRate = 0;
                     if (tgOnLine) {
@@ -174,6 +199,7 @@ define(['N/ui/serverWidget', 'N/search', 'N/log', 'N/record', 'N/query', 'N/runt
                     // --- accumulate for header & summary ---  <<< NEW
                     subtotal    += baseAmt;
                     totalTax    += taxAmt;
+                    if (taxable === true || taxable === 'T') lineAmt = baseAmt;
                     totalAmount += lineAmt;
                 }
 
@@ -190,6 +216,7 @@ define(['N/ui/serverWidget', 'N/search', 'N/log', 'N/record', 'N/query', 'N/runt
 
             } catch (e) {
                 log.error('beforeSubmit error', e);
+                throw e;
             }
         }
 
@@ -246,7 +273,7 @@ define(['N/ui/serverWidget', 'N/search', 'N/log', 'N/record', 'N/query', 'N/runt
                         fieldId: f.taxAmount,
                         line: i
                     })) || 0;
-                    if (taxable) taxAmt = 0;
+                    if (taxable === true || taxable === 'T') taxAmt = 0;
 
                     totalTax += taxAmt;
 
@@ -527,7 +554,9 @@ define(['N/ui/serverWidget', 'N/search', 'N/log', 'N/record', 'N/query', 'N/runt
                     material = round(Math.abs(Number(valueAt(rec, 'adjustqtyby', i)) *
                         Number(valueAt(rec, 'unitcost', i) || 0)), 2);
                 }
-                var tax = Math.abs(Number(valueAt(rec, CONFIG.lineFields.taxAmount, i)) || 0);
+                var nonTaxFlag = valueAt(rec, CONFIG.lineFields.nonTax, i);
+                var tax = nonTaxFlag === true || nonTaxFlag === 'T' ? 0 :
+                    Math.abs(Number(valueAt(rec, CONFIG.lineFields.taxAmount, i)) || 0);
                 result.amounts.push(round(material + tax, 2));
                 result.materials += material;
                 result.tax += tax;
