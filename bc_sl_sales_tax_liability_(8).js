@@ -167,9 +167,8 @@ define(['N/query','N/runtime','N/log','N/render','N/url','N/format'], (query,run
     // except each transaction's ship-to city/state, which the district table needs.
     // ---------------------------------------------------------------------------------------------
     const STATE_NAMES={AL:'Alabama',AK:'Alaska',AZ:'Arizona',AR:'Arkansas',CA:'California',CO:'Colorado',CT:'Connecticut',DE:'Delaware',DC:'District of Columbia',FL:'Florida',GA:'Georgia',HI:'Hawaii',ID:'Idaho',IL:'Illinois',IN:'Indiana',IA:'Iowa',KS:'Kansas',KY:'Kentucky',LA:'Louisiana',ME:'Maine',MD:'Maryland',MA:'Massachusetts',MI:'Michigan',MN:'Minnesota',MS:'Mississippi',MO:'Missouri',MT:'Montana',NE:'Nebraska',NV:'Nevada',NH:'New Hampshire',NJ:'New Jersey',NM:'New Mexico',NY:'New York',NC:'North Carolina',ND:'North Dakota',OH:'Ohio',OK:'Oklahoma',OR:'Oregon',PA:'Pennsylvania',RI:'Rhode Island',SC:'South Carolina',SD:'South Dakota',TN:'Tennessee',TX:'Texas',UT:'Utah',VT:'Vermont',VA:'Virginia',WA:'Washington',WV:'West Virginia',WI:'Wisconsin',WY:'Wyoming'};
-    // Flag shown in the header (same image the Country Tax Report uses, as PNG because the PDF
-    // renderer cannot draw SVG). If the renderer cannot fetch it, the PDF is retried without it.
-    const STATE_FLAGS={CA:'https://upload.wikimedia.org/wikipedia/commons/thumb/0/01/Flag_of_California.svg/240px-Flag_of_California.svg.png'};
+    // Header flag, drawn inline as SVG: the PDF renderer cannot fetch external images.
+    const STATE_FLAGS={CA:'<svg xmlns="http://www.w3.org/2000/svg" width="105px" height="70px" viewBox="0 0 150 100"><rect x="0" y="0" width="150" height="100" fill="#ffffff"/><rect x="0" y="86" width="150" height="14" fill="#b22234"/><polygon points="16,6 18.4,12.6 25.4,12.6 19.8,16.8 21.9,23.4 16,19.4 10.1,23.4 12.2,16.8 6.6,12.6 13.6,12.6" fill="#b22234"/><path d="M30,50 L34,47 L38,46 L41,42 L44,41 L45,44 L50,43 C56,38 64,35 72,36 C80,37 86,40 94,39 C102,38 110,40 116,45 C120,49 121,55 119,60 L120,70 L114,70 L112,62 C110,64 106,65 102,64 L100,70 L94,70 L95,63 C86,64 76,63 68,61 L64,70 L58,70 L59,60 C56,61 53,61 50,60 L46,70 L40,70 L43,58 C40,56 38,54 35,53 L31,53 Z" fill="#6b3f1f"/><path d="M28,71 C50,67 100,67 124,71 C100,74 50,74 28,71 Z" fill="#3f7a2a"/><text x="75" y="82" font-family="Helvetica" font-size="8.5" font-weight="bold" text-anchor="middle" fill="#6b3f1f">CALIFORNIA REPUBLIC</text></svg>'};
     // PDF-only city -> county fallback (geography only), used when a line has no county authority.
     // The on-screen tree keeps its own mapping in displayTree(); this copy does not affect it.
     const PDF_CA_CITY_COUNTY={
@@ -278,7 +277,10 @@ define(['N/query','N/runtime','N/log','N/render','N/url','N/format'], (query,run
             // Sorted county -> city groups.
             const countyOrder=(a,b)=>(a.county===''?1:0)-(b.county===''?1:0)||a.county.localeCompare(b.county)||
                 (a.city.startsWith('(')||a.city.startsWith('Use tax')?1:0)-(b.city.startsWith('(')||b.city.startsWith('Use tax')?1:0)||a.city.localeCompare(b.city);
-            const sortedGroups=Array.from(groups.values()).sort(countyOrder);
+            // Cities with no taxable amount and no tax (non-taxable-only lines at 0%) are left out,
+            // as on the native File Ready Report; their sales are still in the Nontaxable section.
+            const isEmpty=g=>Math.abs(g.taxable)<0.005&&Array.from(g.rates.values()).every(t=>Math.abs(t)<0.005);
+            const sortedGroups=Array.from(groups.values()).filter(g=>!isEmpty(g)).sort(countyOrder);
             let districtRows='',lastCounty=null,totalTaxable=0,totalDistrict=0;
             sortedGroups.forEach(g=>{
                 const rates=Array.from(g.rates.entries()).sort((a,b)=>a[0]-b[0]);
@@ -291,7 +293,7 @@ define(['N/query','N/runtime','N/log','N/render','N/url','N/format'], (query,run
                     const bt=first?(newCounty?'border-top:1px solid #b9cad8;':'border-top:1px solid #dde6ee;'):'';
                     // County cell only gets a top border where a new county starts; the other
                     // cells get one at every city start, so the grid reads like the native report.
-                    const td=(cls,content,style)=>'<td class="'+cls+'"'+(style?' style="'+style+'"':'')+'>'+content+'</td>';
+                    const td=(cls,content,style)=>'<td class="'+cls+'"'+(cls==='g'?'':' align="right"')+(style?' style="'+style+'"':'')+'>'+content+'</td>';
                     districtRows+='<tr>'+
                         td('g',first&&newCounty?x(g.county||'(County not determined)'):'',first&&newCounty?bt:'')+
                         td('g',first?x(g.city):'',bt)+
@@ -305,12 +307,12 @@ define(['N/query','N/runtime','N/log','N/render','N/url','N/format'], (query,run
 
             const line=(label,value,opts)=>{
                 opts=opts||{};
-                return '<tr><td class="'+(opts.total?'lblt':'lbl')+'">'+label+'</td><td class="'+(opts.total?'valt':'val')+'">'+
+                return '<tr><td class="'+(opts.total?'lblt':'lbl')+'">'+label+'</td><td class="'+(opts.total?'valt':'val')+'" align="right">'+
                     (value===null?'—':x(money(value)))+'</td></tr>';
             };
             const flag=withFlags&&STATE_FLAGS[String(stateCode).toUpperCase()];
             let s='';
-            s+='<table class="hdr" width="100%"><tr><td width="22%">'+(flag?'<img src="'+x(flag)+'" width="100px" height="67px"/>':'')+'</td>'+
+            s+='<table class="hdr" width="100%"><tr><td width="22%">'+(flag||'')+'</td>'+
                 '<td width="56%" align="center"><p class="title" align="center">'+x(stateName)+' Sales Tax Return</p>'+
                 '<p class="period" align="center"><b>Reporting Period:</b> '+x(period)+'</p></td><td width="22%"></td></tr></table>';
             s+='<p class="meta">'+x(subsidiary)+' | USD'+(descriptions.length?' | Filters: '+x(descriptions.join(' | ')):'')+'</p>';
@@ -400,7 +402,7 @@ define(['N/query','N/runtime','N/log','N/render','N/url','N/format'], (query,run
                 let file;
                 try{file=pdfRender.xmlToPdf({xmlString:xml});}
                 catch(flagErr){
-                    // Most likely the flag image could not be fetched; the return is still valid without it.
+                    // Most likely the inline flag drawing was rejected; the return is still valid without it.
                     log.audit({title:'Sales Tax Liability: PDF retried without flag',details:flagErr.message||String(flagErr)});
                     file=pdfRender.xmlToPdf({xmlString:pdfXml(exportRows,payload,subsidiaries,selection,shipTo,false)});
                 }
