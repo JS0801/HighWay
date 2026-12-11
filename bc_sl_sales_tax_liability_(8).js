@@ -4,7 +4,7 @@
  * @NModuleScope SameAccount
  * Query-only sales tax report. Upload this single file; no client script or saved search required.
  */
-define(['N/query','N/runtime','N/log','N/render','N/url'], (query,runtime,log,pdfRender,recordUrl) => {
+define(['N/query','N/runtime','N/log','N/render','N/url','N/format'], (query,runtime,log,pdfRender,recordUrl,format) => {
     'use strict';
     // Supplied query with the user-requested line key; formulas, joins and original filters are unchanged.
     const BASE_QUERY = "SELECT \n  \"TRANSACTION\".id AS transactionInternalId,\n  \"TRANSACTION\".\"TYPE\" AS transactionType,\n  transactionLine.uniquekey AS transactionLineUniqueKey /*{transactionlines.uniquekey#RAW}*/, \n  Nexus.state AS nexusState /*{nexus.state#RAW}*/, \n  transactionTaxDetail_SUB.custrecord_ste_taxauthority_level_0 AS imposingTaxAuthorityInfoLevel /*{transactionlines.transactiontaxdetail.taxcode.custrecord_ste_taxcode_imposeauthority.custrecord_ste_taxauthority_level#RAW}*/, \n  transactionTaxDetail_SUB.name_0 AS imposingTaxAuthorityInfoName /*{transactionlines.transactiontaxdetail.taxcode.custrecord_ste_taxcode_imposeauthority.name#RAW}*/, \n  transactionTaxDetail_SUB.taxrate AS taxRate /*{transactionlines.transactiontaxdetail.taxrate#RAW}*/, \n  \"TRANSACTION\".trandate AS transactionDate /*{trandate#RAW}*/, \n  transactionLine.subsidiary AS subsidiary /*{transactionlines.subsidiary#RAW}*/, \n  (CASE WHEN NOT(\n    \"TRANSACTION\".\"TYPE\" IN ('CustInvc', 'CashSale', 'CustCred', 'CashRfnd')\n  ) THEN TO_NUMBER(NULL) ELSE TO_NUMBER(TransactionAccountingLine.netamount) * -1 END * Subsidiary_SUB.exchangerate) * 1 AS totalSales /*(CASE \n    WHEN NOT {type} IN ('CustInvc', 'CashSale', 'CustCred', 'CashRfnd')\n        THEN TO_NUMBER(null)\n    ELSE\n        -TO_NUMBER({transactionlines.accountingimpact.netamount})\nEND)*{transactionlines.subsidiary.currency.exchangerate}*1*/, \n  (CASE WHEN NOT(\n    \"TRANSACTION\".\"TYPE\" IN ('CustInvc', 'CashSale', 'CustCred', 'CashRfnd')\n  ) THEN TO_NUMBER(NULL) WHEN NVL(TO_NUMBER(transactionLine.taxamount), 0) = 0 THEN TO_NUMBER(TransactionAccountingLine.netamount) * -1 ELSE 0 END * Subsidiary_SUB.exchangerate) * 1 AS nonTaxableSales /*(CASE\n    WHEN NOT {type} IN ('CustInvc', 'CashSale', 'CustCred', 'CashRfnd')\n        THEN TO_NUMBER(null) \n    WHEN NVL(TO_NUMBER({transactionlines.taxamount}), 0) = 0\n        THEN -TO_NUMBER({transactionlines.accountingimpact.netamount})\n    ELSE\n        0\nEND)*{transactionlines.subsidiary.currency.exchangerate}*1*/, \n  (CASE WHEN NOT(\n    \"TRANSACTION\".\"TYPE\" IN ('CustInvc', 'CashSale', 'CustCred', 'CashRfnd')\n  ) THEN TO_NUMBER(NULL) WHEN NVL(TO_NUMBER(transactionLine.taxamount), 0) = 0 THEN 0 ELSE TO_NUMBER(TransactionAccountingLine.netamount) * -1 END * Subsidiary_SUB.exchangerate) * 1 AS taxableSales /*(CASE\n    WHEN NOT {type} IN ('CustInvc', 'CashSale', 'CustCred', 'CashRfnd')\n        THEN TO_NUMBER(null) \n    WHEN NVL(TO_NUMBER({transactionlines.taxamount}), 0) = 0\n        THEN 0\n    ELSE\n        -TO_NUMBER({transactionlines.accountingimpact.netamount})\nEND)*{transactionlines.subsidiary.currency.exchangerate}*1*/, \n  ((transactionTaxDetail_SUB.basetaxamount * -1) * Subsidiary_SUB.exchangerate) * 1 AS taxCollected /*(-{transactionlines.transactiontaxdetail.basetaxamount})*{transactionlines.subsidiary.currency.exchangerate}*1*/, \n  \"TRANSACTION\".tranid AS tranid /*{tranid#RAW}*/\nFROM \n  \"TRANSACTION\", \n  Nexus, \n  \"ACCOUNT\", \n  TransactionAccountingLine, \n  (SELECT \n    transactionTaxDetail.\"TRANSACTION\" AS transaction_join, \n    transactionTaxDetail.line AS line_join, \n    salesTaxItem_SUB.custrecord_ste_taxauthority_level AS custrecord_ste_taxauthority_level_0, \n    salesTaxItem_SUB.name AS name_0, \n    transactionTaxDetail.taxrate AS taxrate, \n    SUM(transactionTaxDetail.basetaxamount) AS basetaxamount\n  FROM \n    transactionTaxDetail, \n    (SELECT \n      salesTaxItem.\"ID\" AS \"ID\", \n      salesTaxItem.\"ID\" AS id_join, \n      CUSTOMRECORD_STE_TAXAUTHORITY.custrecord_ste_taxauthority_level AS custrecord_ste_taxauthority_level, \n      CUSTOMRECORD_STE_TAXAUTHORITY.name AS name\n    FROM \n      salesTaxItem, \n      CUSTOMRECORD_STE_TAXAUTHORITY\n    WHERE \n      salesTaxItem.custrecord_ste_taxcode_imposeauthority = CUSTOMRECORD_STE_TAXAUTHORITY.\"ID\"(+)\n    ) salesTaxItem_SUB\n  WHERE \n    transactionTaxDetail.taxcode = salesTaxItem_SUB.\"ID\"(+)\n  GROUP BY transactionTaxDetail.\"TRANSACTION\", transactionTaxDetail.line,\n    salesTaxItem_SUB.custrecord_ste_taxauthority_level, salesTaxItem_SUB.name,\n    transactionTaxDetail.taxrate\n  ) transactionTaxDetail_SUB, \n  (SELECT \n    Subsidiary.\"ID\" AS id_join, \n    currency.exchangerate AS exchangerate\n  FROM \n    Subsidiary, \n    currency\n  WHERE \n    Subsidiary.currency = currency.\"ID\"(+)\n  ) Subsidiary_SUB, \n  transactionLine\nWHERE \n  ((((((\"TRANSACTION\".nexus = Nexus.\"ID\"(+) AND TransactionAccountingLine.\"ACCOUNT\" = \"ACCOUNT\".\"ID\"(+)) AND (transactionLine.\"TRANSACTION\" = TransactionAccountingLine.\"TRANSACTION\" AND transactionLine.\"ID\" = TransactionAccountingLine.transactionline)) AND (transactionLine.\"TRANSACTION\" = transactionTaxDetail_SUB.transaction_join(+) AND transactionLine.\"ID\" = transactionTaxDetail_SUB.line_join(+))) AND transactionLine.subsidiary = Subsidiary_SUB.id_join(+)) AND \"TRANSACTION\".\"ID\" = transactionLine.\"TRANSACTION\"))\n   AND ((\"TRANSACTION\".\"TYPE\" IN ('CashRfnd', 'CashSale', 'CustCred', 'CustInvc') AND \"TRANSACTION\".posting = ? AND NVL(\"TRANSACTION\".legacytax, 'F') = ? AND NVL(transactionLine.mainline, 'F') = ? AND NVL(transactionLine.taxline, 'F') = ? AND transactionLine.itemtype IN ('Assembly', 'InvtPart', 'NonInvtPart', 'Kit', 'Group', 'Service', 'OthCharge', 'ShipItem') AND UPPER(Nexus.country) = ? AND TransactionAccountingLine.amount IS NOT NULL AND NOT(\n    UPPER(\"ACCOUNT\".accttype) IS NULL OR UPPER(\"ACCOUNT\".accttype) IN ('NONPOSTING')\n  )))\n";
@@ -68,7 +68,7 @@ define(['N/query','N/runtime','N/log','N/render','N/url'], (query,runtime,log,pd
                 const v=result.values,n=taxReportCore().amount;
                 rows.push({key:String(v[0]==null?'':v[0]),state:String(v[1]||''),level:levels.get(String(v[2]))||String(v[2]||''),
                     authority:String(v[3]||''),rate:v[4]==null?null:Number((n(v[4])*100).toFixed(2)),date:String(v[5]||''),subsidiary:String(v[6]||''),
-                    sales:n(v[7]),nonTaxable:n(v[8]),taxable:n(v[9]),tax:n(v[10]),document:String(v[11]||''),transactionUrl:transactionLink(v[12],v[13]),nonTaxableAdj:0,taxableAdj:0});
+                    sales:n(v[7]),nonTaxable:n(v[8]),taxable:n(v[9]),tax:n(v[10]),document:String(v[11]||''),transactionUrl:transactionLink(v[12],v[13]),txnId:String(v[12]==null?'':v[12]),nonTaxableAdj:0,taxableAdj:0});
             });
         });
         const allRows=rows.concat(fetchAdjustmentRows(f));
@@ -98,7 +98,7 @@ define(['N/query','N/runtime','N/log','N/render','N/url'], (query,runtime,log,pd
                     try{breakdown=JSON.parse(v[5]);if(!Array.isArray(breakdown))breakdown=[];}
                     catch(e){log.error({title:'Sales Tax Liability: unreadable tax object',details:{key:key,tranid:tranid,raw:v[5]}});breakdown=[];}
                 }
-                const base={key:key,date:date,subsidiary:subsidiary,document:tranid,transactionUrl:transactionLink(v[6],'InvAdjst'),sales:0,nonTaxable:0,taxable:0};
+                const base={key:key,date:date,subsidiary:subsidiary,document:tranid,transactionUrl:transactionLink(v[6],'InvAdjst'),txnId:String(v[6]==null?'':v[6]),isAdjustment:true,sales:0,nonTaxable:0,taxable:0};
                 if(!breakdown.length){
                     rows.push(Object.assign({},base,{state:'',authority:'',level:'',rate:null,nonTaxableAdj:baseAmt,taxableAdj:0,tax:0}));
                     return;
@@ -161,44 +161,217 @@ define(['N/query','N/runtime','N/log','N/render','N/url'], (query,runtime,log,pd
             (out.rateOp==='between'&&(f.rateB==null||f.rateB===''||!Number.isFinite(Number(f.rateB))||Number(f.rateA)>Number(f.rateB)))))throw Error('Invalid PDF rate range.');
         return out;
     }
-    function pdfXml(rows,payload,subsidiaries,filters) {
-        const core=taxReportCore(),root=core.displayTree(rows);
-        const x=v=>esc(String(v==null?'':v).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,'')).replace(/(&[^;]+;)|(\d[\d.,%\/-]*)/g,(match,entity,number)=>entity||'<span color="#111111">'+number+'</span>');
-        const money=v=>Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
-        const blank=v=>v==null||v===''?'(Blank)':String(v);
-        const compare=(a,b)=>String(a).localeCompare(String(b),'en',{numeric:true,sensitivity:'base'})||String(a).localeCompare(String(b));
-        const sorted=core.sortedChildren;
-        const cells=n=>n.groupOnly?Array(7).fill('<td align="right">—</td>').join(''):[n.sales,n.nonTaxable,n.taxable,n.nonTaxableAdj,n.taxableAdj,n.nonTaxableAdj+n.taxableAdj,n.tax].map(v=>'<td align="right" color="#111111">'+x(money(v))+'</td>').join('');
-        const headers=['State / County / City / Rate / Transaction','Total Sales','Non-taxable Sales','Taxable Sales','Non Taxable Adj.','Taxable Adj.','Total Adjustment','Tax Collected'];
-        const head='<thead><tr>'+headers.map((h,i)=>'<th width="'+(i===0?'30%':'10%')+'" align="'+(i===0?'left':'right')+'">'+x(h)+'</th>').join('')+'</tr></thead>';
+    // ---------------------------------------------------------------------------------------------
+    // PDF export: "<State> Sales Tax Return" layout modelled on NetSuite's Country Tax Report
+    // (File Ready Report). Built from the same filtered rows the screen shows; nothing is re-queried
+    // except each transaction's ship-to city/state, which the district table needs.
+    // ---------------------------------------------------------------------------------------------
+    const STATE_NAMES={AL:'Alabama',AK:'Alaska',AZ:'Arizona',AR:'Arkansas',CA:'California',CO:'Colorado',CT:'Connecticut',DE:'Delaware',DC:'District of Columbia',FL:'Florida',GA:'Georgia',HI:'Hawaii',ID:'Idaho',IL:'Illinois',IN:'Indiana',IA:'Iowa',KS:'Kansas',KY:'Kentucky',LA:'Louisiana',ME:'Maine',MD:'Maryland',MA:'Massachusetts',MI:'Michigan',MN:'Minnesota',MS:'Mississippi',MO:'Missouri',MT:'Montana',NE:'Nebraska',NV:'Nevada',NH:'New Hampshire',NJ:'New Jersey',NM:'New Mexico',NY:'New York',NC:'North Carolina',ND:'North Dakota',OH:'Ohio',OK:'Oklahoma',OR:'Oregon',PA:'Pennsylvania',RI:'Rhode Island',SC:'South Carolina',SD:'South Dakota',TN:'Tennessee',TX:'Texas',UT:'Utah',VT:'Vermont',VA:'Virginia',WA:'Washington',WV:'West Virginia',WI:'Wisconsin',WY:'Wyoming'};
+    // Header flag, drawn inline as SVG: the PDF renderer cannot fetch external images.
+    const STATE_FLAGS={CA:'<svg xmlns="http://www.w3.org/2000/svg" width="105px" height="70px" viewBox="0 0 150 100"><rect x="0" y="0" width="150" height="100" fill="#ffffff"/><rect x="0" y="86" width="150" height="14" fill="#b22234"/><polygon points="16,6 18.4,12.6 25.4,12.6 19.8,16.8 21.9,23.4 16,19.4 10.1,23.4 12.2,16.8 6.6,12.6 13.6,12.6" fill="#b22234"/><path d="M30,50 L34,47 L38,46 L41,42 L44,41 L45,44 L50,43 C56,38 64,35 72,36 C80,37 86,40 94,39 C102,38 110,40 116,45 C120,49 121,55 119,60 L120,70 L114,70 L112,62 C110,64 106,65 102,64 L100,70 L94,70 L95,63 C86,64 76,63 68,61 L64,70 L58,70 L59,60 C56,61 53,61 50,60 L46,70 L40,70 L43,58 C40,56 38,54 35,53 L31,53 Z" fill="#6b3f1f"/><path d="M28,71 C50,67 100,67 124,71 C100,74 50,74 28,71 Z" fill="#3f7a2a"/><text x="75" y="82" font-family="Helvetica" font-size="8.5" font-weight="bold" text-anchor="middle" fill="#6b3f1f">CALIFORNIA REPUBLIC</text></svg>'};
+    // PDF-only city -> county fallback (geography only), used when a line has no county authority.
+    // The on-screen tree keeps its own mapping in displayTree(); this copy does not affect it.
+    const PDF_CA_CITY_COUNTY={
+        'anderson':'Shasta','arcata':'Humboldt','benicia':'Solano','chico':'Butte',
+        'concord':'Contra Costa','elk grove':'Sacramento','escondido':'San Diego',
+        'eureka':'Humboldt','ferndale':'Humboldt','fortuna':'Humboldt','loomis':'Placer',
+        'lynwood':'Los Angeles','merced':'Merced','mount shasta':'Siskiyou',
+        'oakland':'Alameda','rancho cordova':'Sacramento','red bluff':'Tehama',
+        'roseville':'Placer','sacramento':'Sacramento','san jose':'Santa Clara',
+        'san leandro':'Alameda','vacaville':'Solano','walnut creek':'Contra Costa',
+        'west sacramento':'Yolo','woodland':'Yolo','yreka':'Siskiyou',
+        'truckee':'Nevada','redding':'Shasta','palo cedro':'Shasta','mt shasta':'Siskiyou',
+        'mckinleyville':'Humboldt','cutten':'Humboldt','korbel':'Humboldt','willow creek':'Humboldt',
+        'weaverville':'Trinity','north highlands':'Sacramento','novato':'Marin','san rafael':'Marin',
+        'dublin':'Alameda','livermore':'Alameda','emeryville':'Alameda','ukiah':'Mendocino',
+        'live oak':'Sutter','modesto':'Stanislaus','hughson':'Stanislaus','jurupa valley':'Riverside',
+        'bakersfield':'Kern','jackson':'Amador','fresno':'Fresno'
+    };
+    function fetchShipTo(f) {
+        const sql="SELECT t.id, NVL(sa.city, ba.city), NVL(sa.state, ba.state) FROM transaction t "+
+            "LEFT JOIN transactionShippingAddress sa ON t.shippingaddress = sa.nkey "+
+            "LEFT JOIN transactionBillingAddress ba ON t.billingaddress = ba.nkey "+
+            "WHERE t.type IN ('CustInvc','CashSale','CustCred','CashRfnd') AND t.posting = 'T' "+
+            "AND t.trandate >= TO_DATE(?, 'YYYY-MM-DD') AND t.trandate < TO_DATE(?, 'YYYY-MM-DD') + 1";
+        const paged=query.runSuiteQLPaged({query:sql,params:[f.from,f.to],pageSize:1000});
+        const out=new Map();
+        paged.pageRanges.forEach(p=>{
+            if(runtime.getCurrentScript().getRemainingUsage()<100)throw Error('The report exceeds available processing capacity. Narrow the date range.');
+            paged.fetch({index:p.index}).data.results.forEach(r=>out.set(String(r.values[0]),{city:String(r.values[1]||'').trim(),state:String(r.values[2]||'').trim()}));
+        });
+        return out;
+    }
+    function reportingPeriod(from,to) {
+        const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+        const [fy,fm,fd]=from.split('-').map(Number),[ty,tm,td]=to.split('-').map(Number);
+        const lastDay=(y,m)=>new Date(Date.UTC(y,m,0)).getUTCDate();
+        if(fd===1&&td===lastDay(ty,tm)){
+            if(fy===ty&&fm===tm)return months[fm-1]+' '+fy;
+            return months[fm-1]+' '+fy+' – '+months[tm-1]+' '+ty;
+        }
+        return from+' to '+to;
+    }
+    function printedStamp() {
+        let who='',when='';
+        try{who=runtime.getCurrentUser().name||'';}catch(e){}
+        try{when=format.format({value:new Date(),type:format.Type.DATETIMETZ});}
+        catch(e){try{when=format.format({value:new Date(),type:format.Type.DATETIME});}catch(e2){when=new Date().toISOString().replace('T',' ').slice(0,19)+' UTC';}}
+        return 'Printed by '+who+' on '+when;
+    }
+    function pdfXml(rows,payload,subsidiaries,filters,shipTo,withFlags) {
+        const x=v=>esc(String(v==null?'':v).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,''));
+        const money=v=>'$ '+Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+        const pct=v=>String(Number(Number(v).toFixed(4)))+'%';
+        const norm=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,' ');
+        const titleCase=v=>norm(v).replace(/(^|[\s\-'.])([a-z])/g,(m,a,b)=>a+b.toUpperCase());
+        const caCityCounty=PDF_CA_CITY_COUNTY;
+        const stamp=printedStamp(),period=reportingPeriod(payload.from,payload.to);
         const subsidiary=payload.subsidiary?(subsidiaries.find(s=>String(s.id)===payload.subsidiary)||{}).name:'All accessible subsidiaries';
         const descriptions=[];
         ['state','authority','city'].forEach(k=>{if(filters[k]!==null)descriptions.push(k+': '+(Array.from(filters[k]).join(', ')||'(none)'));});
         if(filters.rateOp!=='all')descriptions.push('Rate '+filters.rateOp+' '+filters.rateA+(filters.rateOp==='between'?' to '+filters.rateB:'')+'%');
         if(filters.document)descriptions.push('Transaction contains: '+filters.document);
-        let body='<h1>Sales Tax Liability</h1><p>'+x(payload.from)+' to '+x(payload.to)+' | '+x(subsidiary)+' | USD</p>'+
-            '<p class="muted">'+x(descriptions.join(' | ')||'All loaded records')+'</p>';
-        function row(n,label,kind){return '<tr class="'+kind+'"><td>'+label+'</td>'+cells(n)+'</tr>';}
-        sorted(root).forEach(state=>{
-            body+='<table width="100%">'+head+'<tbody>'+row(state,'State: '+x(blank(state.label)),'state');
-            function visit(parent,depth,context) {
-                sorted(parent).forEach(n=>{
-                    const rateText=v=>v===null?'(No rate)':Number(v).toFixed(2)+'%';
-                    const label=n.kind==='rate'?rateText(n.label):n.kind==='cityRate'?blank(n.label)+' — '+rateText(n.rate):blank(n.label);
-                    const text='&#160;'.repeat(depth*2)+x(label)+(n.kind==='transaction'?'<br/><span class="muted">'+x(Array.from(n.dates).sort().join(', '))+'<br/>'+x(context.join(' / '))+'</span>':'');
-                    body+=row(n,text,n.kind==='cityRate'?'rate':n.kind);
-                    visit(n,depth+1,context.concat([label]));
+
+        // One return per state, in state order.
+        const states=Array.from(new Set(rows.map(r=>r.state))).sort((a,b)=>(a===''?1:0)-(b===''?1:0)||String(a).localeCompare(String(b)));
+        const sections=[];
+        states.forEach((stateCode,si)=>{
+            const stateRows=rows.filter(r=>r.state===stateCode);
+            const stateName=STATE_NAMES[String(stateCode).toUpperCase()]||stateCode||'(No state)';
+            const sameState=s=>{const n=norm(s);return n===norm(stateCode)||n===norm(stateName);};
+            // Line-level view: bases are counted once per line, tax is summed across authorities.
+            const lines=new Map();
+            stateRows.forEach(r=>{
+                let l=lines.get(r.key);
+                if(!l){l={r:r,rows:[],county:''};lines.set(r.key,l);}
+                l.rows.push(r);
+                const m=String(r.authority||'').match(/^County of (.+?)(?:,\s*[A-Za-z .]+)?$/i);
+                if(m&&!l.county)l.county=m[1].trim();
+            });
+            let totalSales=0,useTaxBase=0,interstate=0,otherNontax=0,salesTax=0,useTax=0;
+            const groups=new Map();
+            lines.forEach(l=>{
+                const r=l.r,ship=shipTo.get(String(r.txnId||''))||{city:'',state:''};
+                const lineTax=l.rows.reduce((s,x)=>s+(Number(x.tax)||0),0);
+                if(r.isAdjustment){useTaxBase+=Number(r.taxableAdj)||0;useTax+=lineTax;}
+                else{
+                    totalSales+=Number(r.sales)||0;salesTax+=lineTax;
+                    const nt=Number(r.nonTaxable)||0;
+                    if(ship.state&&!sameState(ship.state))interstate+=nt;else otherNontax+=nt;
+                }
+                const taxableBase=(Number(r.taxable)||0)+(Number(r.taxableAdj)||0);
+                const rated=l.rows.filter(x=>x.rate!==null&&x.rate!==undefined);
+                if(!rated.length&&!taxableBase&&!lineTax)return; // purely non-taxable: not a district line
+                let county=l.county;
+                const cityRaw=r.isAdjustment?'':ship.city;
+                if(!county&&cityRaw&&norm(stateCode)==='ca')county=caCityCounty[norm(cityRaw)]||'';
+                const city=r.isAdjustment?'Use tax (inventory adjustments)':(cityRaw?titleCase(cityRaw):'(No city)');
+                const gk=JSON.stringify([county,city]);
+                let g=groups.get(gk);
+                if(!g){g={county:county,city:city,taxable:0,rates:new Map()};groups.set(gk,g);}
+                g.taxable+=taxableBase;
+                rated.forEach(x=>{const k=Number(x.rate);g.rates.set(k,(g.rates.get(k)||0)+(Number(x.tax)||0));});
+            });
+            const totalNontax=interstate+otherNontax;
+
+            // Sorted county -> city groups.
+            const countyOrder=(a,b)=>(a.county===''?1:0)-(b.county===''?1:0)||a.county.localeCompare(b.county)||
+                (a.city.startsWith('(')||a.city.startsWith('Use tax')?1:0)-(b.city.startsWith('(')||b.city.startsWith('Use tax')?1:0)||a.city.localeCompare(b.city);
+            // Cities with no taxable amount and no tax (non-taxable-only lines at 0%) are left out,
+            // as on the native File Ready Report; their sales are still in the Nontaxable section.
+            const isEmpty=g=>Math.abs(g.taxable)<0.005&&Array.from(g.rates.values()).every(t=>Math.abs(t)<0.005);
+            const sortedGroups=Array.from(groups.values()).filter(g=>!isEmpty(g)).sort(countyOrder);
+            let districtRows='',lastCounty=null,totalTaxable=0,totalDistrict=0;
+            sortedGroups.forEach(g=>{
+                const rates=Array.from(g.rates.entries()).sort((a,b)=>a[0]-b[0]);
+                if(!rates.length)rates.push([null,0]);
+                totalTaxable+=g.taxable;
+                const newCounty=g.county!==lastCounty;
+                rates.forEach(([rate,tax],i)=>{
+                    totalDistrict+=tax;
+                    const first=i===0;
+                    const bt=first?(newCounty?'border-top:1px solid #b9cad8;':'border-top:1px solid #dde6ee;'):'';
+                    // County cell only gets a top border where a new county starts; the other
+                    // cells get one at every city start, so the grid reads like the native report.
+                    const td=(cls,content,style)=>'<td class="'+cls+'"'+(cls==='g'?'':' align="right"')+(style?' style="'+style+'"':'')+'>'+content+'</td>';
+                    districtRows+='<tr>'+
+                        td('g',first&&newCounty?x(g.county||'(County not determined)'):'',first&&newCounty?bt:'')+
+                        td('g',first?x(g.city):'',bt)+
+                        td('gn',first?x(money(g.taxable)):'',bt)+
+                        td('cn',rate===null?'—':x(pct(rate)),bt)+
+                        td('cn',x(money(tax)),bt)+'</tr>';
                 });
-            }
-            visit(state,1,[blank(state.label)]);
-            body+='</tbody></table><p></p>';
+                lastCounty=g.county;
+            });
+            if(!districtRows)districtRows='<tr><td colspan="5" class="c" align="center">No taxable district activity in this period.</td></tr>';
+
+            const line=(label,value,opts)=>{
+                opts=opts||{};
+                return '<tr><td class="'+(opts.total?'lblt':'lbl')+'">'+label+'</td><td class="'+(opts.total?'valt':'val')+'" align="right">'+
+                    (value===null?'—':x(money(value)))+'</td></tr>';
+            };
+            const flag=withFlags&&STATE_FLAGS[String(stateCode).toUpperCase()];
+            let s='';
+            s+='<table class="hdr" width="100%"><tr><td width="22%">'+(flag||'')+'</td>'+
+                '<td width="56%" align="center"><p class="title" align="center">'+x(stateName)+' Sales Tax Return</p>'+
+                '<p class="period" align="center"><b>Reporting Period:</b> '+x(period)+'</p></td><td width="22%"></td></tr></table>';
+            s+='<p class="meta">'+x(subsidiary)+' | USD'+(descriptions.length?' | Filters: '+x(descriptions.join(' | ')):'')+'</p>';
+
+            s+='<table class="panel" width="100%"><tr><td colspan="2" class="ph">Sales and Purchase Information</td></tr>'+
+                line('<b>Total Sales</b> (taxable and non-taxable sales for the reporting period, including lease and rental receipts)',totalSales)+
+                line('<b>Purchases Subject to Use Tax</b> (items removed from inventory for business or personal use, out of state purchases, etc)',useTaxBase)+
+                line('<b>Sales of Fixtures and Equipment</b> (sales of business assets)',null)+
+                line('Total Sales and Purchases',totalSales+useTaxBase,{total:true})+'</table>';
+
+            s+='<table class="panel" width="100%"><tr><td colspan="2" class="ph">Sales at State-Designated Fair Grounds</td></tr>'+
+                line('Sales at State Designated Fairgrounds',null)+'</table>';
+
+            s+='<table class="panel" width="100%"><tr><td colspan="2" class="ph">Nontaxable Sales (deductions)</td></tr>'+
+                line('Sales to other retailers for resale',null)+
+                line('Nontaxable sales of food products',null)+
+                line('Nontaxable labor (repair and installation)',null)+
+                line('Sales to the United States Government',null)+
+                line('Sales in interstate or foreign commerce (delivered outside '+x(stateName)+')',interstate)+
+                line('Other nontaxable sales (delivered in '+x(stateName)+' or no ship-to state; no exemption reason recorded)',otherNontax)+
+                line('Sales tax (if any) included in Total Sales',0)+
+                line('Total Nontaxable Sales',totalNontax,{total:true})+'</table>';
+
+            s+='<table class="distp" width="100%"><tr><td class="ph">District Tax Allocation (County, City, Taxable Amount, Adjustments, etc)</td></tr></table>'+
+                '<table class="district" width="100%"><thead><tr><th width="22%">County</th><th width="26%">City</th><th width="19%" align="right">Taxable Amount</th><th width="13%" align="right">Rate</th><th width="20%" align="right">District Tax Due</th></tr></thead><tbody>'+
+                districtRows+'</tbody></table>';
+
+            s+='<table class="panel" width="100%">'+
+                line('Total Taxable Amount',totalTaxable)+
+                line('Total District Tax Due',totalDistrict)+'</table>';
+            s+='<table class="panel" width="100%"><tr><td colspan="2" class="ph">Excess Tax Collected</td></tr>'+
+                line('Sales Tax Collected',salesTax)+
+                line('Use Tax (inventory adjustments)',useTax)+
+                line('Excess Tax Collected',null)+
+                line('Total Tax',salesTax+useTax,{total:true})+'</table>';
+            sections.push({html:(si?'<pbr/>':'')+s,state:stateName});
         });
-        if(!rows.length)body+='<p>No matching records.</p>';
-        body+='<table width="100%">'+head+'<tbody>'+row(root,'Filtered total','state')+'</tbody></table>';
+        const body=sections.length?sections.map(o=>o.html).join(''):'<p class="title">Sales Tax Return</p><p>No matching records for '+x(period)+'.</p>';
+        const footerTitle=sections.length===1?sections[0].state+' Sales Tax Return':'Sales Tax Return';
         return '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE pdf PUBLIC "-//big.faceless.org//report" "report-1.1.dtd">'+
-            '<pdf><head><macrolist><macro id="reportFooter"><p align="right" font-size="8">Sales Tax Liability | Page <pagenumber/> of <totalpages/></p></macro></macrolist><style>'+ 
-            'body{font-family:Helvetica;font-size:8pt;color:#203344;}h1{font-size:19pt;}p{font-size:9pt;}table{table-layout:fixed;}th{background-color:#e7efed;font-size:8pt;padding:7px 4px;}td{padding:6px 4px;border-bottom:0.5px solid #e2e8eb;}tr{page-break-inside:avoid;}.state{background-color:#dcebe7;font-weight:bold;}.authority{background-color:#edf3f4;font-weight:bold;}.rate{background-color:#f6f8f9;font-weight:bold;}.muted{font-size:7pt;color:#6c7e87;}'+
-            '</style></head><body size="A4-landscape" padding="0.4in" footer="reportFooter" footer-height="0.25in">'+body+'</body></pdf>';
+            '<pdf><head><macrolist><macro id="rf"><table width="100%"><tr><td class="foot">'+x(footerTitle)+'</td><td class="foot" align="right">'+x(stamp)+' | Page <pagenumber/> of <totalpages/></td></tr></table></macro></macrolist><style>'+
+            'body{font-family:Helvetica;font-size:9.5pt;color:#2b3a47;}'+
+            'p{margin:0;}.title{font-size:15pt;font-weight:bold;color:#2987c5;margin-top:6px;}.period{font-size:9.5pt;margin-top:3px;}'+
+            '.meta{font-size:7.5pt;color:#7b8a96;margin:4px 0 10px 0;}'+
+            'table.panel{border:1px solid #dde6ee;border-radius:3px;margin-bottom:10px;padding:4px 6px;}'+
+            'table.distp{border:1px solid #dde6ee;border-bottom:0;padding:4px 6px 0 6px;}'+
+            '.ph{font-size:11pt;font-weight:bold;padding:6px 4px 8px 4px;}'+
+            '.lbl,.lblt{padding:5px 8px 5px 4px;vertical-align:middle;}.lblt{color:#2987c5;font-weight:bold;}'+
+            '.val,.valt{color:#111111;width:130px;font-family:Courier;font-size:9pt;text-align:right;background-color:#f4f8fc;border:1px solid #dde6ee;padding:6px 6px;vertical-align:middle;}'+
+            '.valt{color:#111111;background-color:#eaf3fb;}'+
+            'table.district{border:1px solid #dde6ee;margin-bottom:10px;}'+
+            'th{background-color:#f4f8fc;font-weight:bold;padding:7px 6px;border:1px solid #dde6ee;}'+
+            'td.g,td.gn,td.c,td.cn{padding:7px 6px;vertical-align:top;border-left:1px solid #dde6ee;border-right:1px solid #dde6ee;}'+
+            'td.c,td.cn{border-bottom:1px solid #dde6ee;}'+
+            'td.gn,td.cn{color:#111111;text-align:right;font-family:Courier;font-size:9pt;}'+
+            'tr{page-break-inside:avoid;}'+
+            '.note{font-size:7pt;color:#7b8a96;line-height:1.4;}'+
+            '.foot{font-size:7.5pt;color:#4a5864;}'+
+            '</style></head><body size="A4" padding="0.45in 0.45in 0.6in 0.45in" footer="rf" footer-height="0.3in">'+body+'</body></pdf>';
     }
 
     function onRequest(context) {
@@ -220,10 +393,17 @@ define(['N/query','N/runtime','N/log','N/render','N/url'], (query,runtime,log,pd
             if(isPost && p.custpage_export_action==='pdf') {
                 const selection=readPdfFilters(p.custpage_export_filters);
                 const exportRows=taxReportCore().filter(payload.rows,selection);
-                const xml=pdfXml(exportRows,payload,subsidiaries,selection);
+                const shipTo=fetchShipTo(payload);
+                const xml=pdfXml(exportRows,payload,subsidiaries,selection,shipTo,true);
                 if(xml.length>4000000)throw Error('The PDF is too large. Narrow the report filters and export again.');
-                const file=pdfRender.xmlToPdf({xmlString:xml});
-                file.name='Sales_Tax_Liability_'+payload.from+'_'+payload.to+'.pdf';
+                let file;
+                try{file=pdfRender.xmlToPdf({xmlString:xml});}
+                catch(flagErr){
+                    // Most likely the inline flag drawing was rejected; the return is still valid without it.
+                    log.audit({title:'Sales Tax Liability: PDF retried without flag',details:flagErr.message||String(flagErr)});
+                    file=pdfRender.xmlToPdf({xmlString:pdfXml(exportRows,payload,subsidiaries,selection,shipTo,false)});
+                }
+                file.name='Sales_Tax_Return_'+payload.from+'_'+payload.to+'.pdf';
                 context.response.writeFile({file:file,isInline:false});
                 return;
             }
