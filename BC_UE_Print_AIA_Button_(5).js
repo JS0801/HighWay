@@ -37,7 +37,7 @@ function beforeLoad(context) {
   }
 }
 
-  var LINE_NUM = 'custcol_bc_proj_line_num';
+  var LINE_NUM = 'custcol_bc_bidnumber';
   var CURR_SM = 'custcol_bc_curr_portion_stored_mat';
   var STORED_SM = 'custcol_bc_materials_present_stored';
 
