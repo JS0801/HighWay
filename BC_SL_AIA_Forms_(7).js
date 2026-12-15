@@ -434,6 +434,7 @@ define(['N/ui/serverWidget', 'N/file', 'N/record', 'N/render', 'N/search', 'N/ht
                 memoObj.TotalObj.prevApps = (memoObj.TotalObj.prevApps || 0) + (line.prevApps || 0);
                 memoObj.TotalObj.thisPeriod = (memoObj.TotalObj.thisPeriod || 0) + (line.thisPeriod || 0);
                 memoObj.TotalObj.stored = (memoObj.TotalObj.stored || 0) + (line.stored || 0);
+                memoObj.TotalObj.previousStored = (memoObj.TotalObj.previousStored || 0) + (lineStoredState.previousStored || 0);
                 memoObj.TotalObj.TCASTD = (memoObj.TotalObj.TCASTD || 0) + (line.totalToDate || 0);
             }
 
@@ -446,16 +447,16 @@ define(['N/ui/serverWidget', 'N/file', 'N/record', 'N/render', 'N/search', 'N/ht
             memoObj.TotalObj.POSM = Number(memoObj.TotalObj.stored || 0) ?
                 Number(memoObj.TotalObj.SM || 0) / Number(memoObj.TotalObj.stored || 0) :
                 0;
-            memoObj.TotalObj.TELR = memoObj.TotalObj.totalInvoiceNetAmount
-            memoObj.TotalObj.LPCFP = memoObj.TotalObj.totalInvoiceNetAmount - memoObj.TotalObj.currentInvoiceNetAmount
-            memoObj.TotalObj.CPD = memoObj.TotalObj.currentInvoiceNetAmount
-            memoObj.TotalObj.BTFIR = memoObj.TotalObj.CSTD - memoObj.TotalObj.TELR
+            memoObj.TotalObj.TELR = cleanPennies(Number(memoObj.TotalObj.TCASTD || 0) - Number(memoObj.TotalObj.CW || 0) - Number(memoObj.TotalObj.SM || 0));
+            memoObj.TotalObj.LPCFP = cleanPennies(Number(memoObj.TotalObj.totalInvoiceNetAmount || 0) - Number(memoObj.TotalObj.currentInvoiceNetAmount || 0) + Number(memoObj.TotalObj.previousStored || 0));
             memoObj.TotalObj.BTFIR1 = memoObj.TotalObj.CSTD - memoObj.TotalObj.TCASTD
             memoObj.TotalObj.balanceToFinish = memoObj.TotalObj.CSTD - memoObj.TotalObj.TCASTD
             if (recId == 1443556) {
                 memoObj.TotalObj.LPCFP = "26661581.75";
                 memoObj.TotalObj.TELR = "26761381.34";
             }
+            memoObj.TotalObj.CPD = cleanPennies(Number(memoObj.TotalObj.TELR || 0) - Number(memoObj.TotalObj.LPCFP || 0));
+            memoObj.TotalObj.BTFIR = cleanPennies(Number(memoObj.TotalObj.CSTD || 0) - Number(memoObj.TotalObj.TELR || 0));
             log.audit('AIA buildMemoObject final totals', {
                 invoiceId: recId,
                 scheduledValue: memoObj.TotalObj.soNewAmount,
@@ -640,7 +641,9 @@ define(['N/ui/serverWidget', 'N/file', 'N/record', 'N/render', 'N/search', 'N/ht
                         currentCpsm: 0,
                         currentStored: 0,
                         latestStored: 0,
-                        latestStoredInvoiceId: 0
+                        latestStoredInvoiceId: 0,
+                        previousStored: 0,
+                        previousStoredInvoiceId: 0
                     };
                 }
 
@@ -649,6 +652,14 @@ define(['N/ui/serverWidget', 'N/file', 'N/record', 'N/render', 'N/search', 'N/ht
                     state[lineNum].hasCurrent = true;
                     state[lineNum].currentCpsm += cpsm;
                     state[lineNum].currentStored += mps;
+                }
+
+                if (invoiceId < currentId && invoiceId > state[lineNum].previousStoredInvoiceId) {
+                    state[lineNum].previousStoredInvoiceId = invoiceId;
+                    state[lineNum].previousStored = 0;
+                }
+                if (invoiceId < currentId && invoiceId === state[lineNum].previousStoredInvoiceId) {
+                    state[lineNum].previousStored += mps;
                 }
 
                 if (invoiceId > state[lineNum].latestStoredInvoiceId) {
