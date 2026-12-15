@@ -90,6 +90,14 @@ function beforeLoad(context) {
       }
 
       var cumulativeMoh = getCumulativeMoh(salesOrderId, projectId, recId);
+      log.audit('AIA MOH calculation inputs', {
+        invoiceId: recId,
+        salesOrderId: salesOrderId,
+        projectId: projectId,
+        currentMoh: currentMoh,
+        cumulativeMoh: cumulativeMoh,
+        baseLines: baseLines
+      });
       var changed = false;
 
       Object.keys(baseLines).forEach(function (lineNum) {
@@ -108,6 +116,18 @@ function beforeLoad(context) {
           fieldId: STORED_SM,
           line: line
         }) || 0);
+
+        if (currentMoh[lineNum] || cumulativeMoh[lineNum] || oldCurrent || oldStored) {
+          log.audit('AIA MOH base line values', {
+            invoiceId: recId,
+            bidNumber: lineNum,
+            lineIndex: line,
+            oldCurrent: oldCurrent,
+            newCurrent: currentValue,
+            oldStored: oldStored,
+            newStored: storedValue
+          });
+        }
 
         if (oldCurrent !== currentValue) {
           inv.setSublistValue({
@@ -162,16 +182,49 @@ function beforeLoad(context) {
       filters.push('AND', ['cseg_bc_project', 'anyof', projectId]);
     }
 
+    log.audit('AIA MOH search filters', {
+      invoiceId: invoiceId,
+      filters: filters
+    });
+
+    var searchRows = 0;
+    var matchingRows = 0;
+
     search.create({
       type: search.Type.INVOICE,
       filters: filters,
-      columns: ['memo', 'amount']
+      columns: ['internalid', 'memo', 'amount']
     }).run().each(function (row) {
-      var lineNum = getMohLineNum(row.getValue('memo') || '');
+      searchRows++;
+      var memo = row.getValue('memo') || '';
+      var lineNum = getMohLineNum(memo);
+      if (String(row.getValue('internalid')) === String(invoiceId)) {
+        log.audit('AIA MOH current invoice search row', {
+          invoiceId: invoiceId,
+          memo: memo,
+          amount: row.getValue('amount'),
+          matchedBidNumber: lineNum
+        });
+      }
       if (lineNum) {
+        matchingRows++;
         totals[lineNum] = (totals[lineNum] || 0) + toNumber(row.getValue('amount'));
+        log.audit('AIA MOH search match', {
+          invoiceId: row.getValue('internalid'),
+          memo: memo,
+          bidNumber: lineNum,
+          amount: row.getValue('amount'),
+          runningTotal: totals[lineNum]
+        });
       }
       return true;
+    });
+
+    log.audit('AIA MOH search summary', {
+      invoiceId: invoiceId,
+      searchRows: searchRows,
+      matchingRows: matchingRows,
+      totals: totals
     });
 
     return totals;
